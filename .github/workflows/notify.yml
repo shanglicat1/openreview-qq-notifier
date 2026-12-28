@@ -1,0 +1,65 @@
+name: OpenReview QQ Notifier
+
+on:
+  schedule:
+    # 每 30 分钟检查一次（约 1440 分钟/月，稳稳控制在 GitHub 私有仓库 2000 分钟免费额度内）
+    # 如在 Rebuttal 关键周，可临时改为 '*/15 * * * *'
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+    inputs:
+      send_test_email:
+        description: '仅发送一封测试邮件验证 QQ 邮箱配置（true/false）'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: openreview-qq-notifier
+  cancel-in-progress: false
+
+jobs:
+  check-openreview:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run OpenReview monitor
+        env:
+          OPENREVIEW_USERNAME: ${{ secrets.OPENREVIEW_USERNAME }}
+          OPENREVIEW_PASSWORD: ${{ secrets.OPENREVIEW_PASSWORD }}
+          QQ_EMAIL: ${{ secrets.QQ_EMAIL }}
+          QQ_AUTH_CODE: ${{ secrets.QQ_AUTH_CODE }}
+          TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          WATCH_FORUMS: ${{ secrets.WATCH_FORUMS }}
+          ACTIVE_DAYS: ${{ vars.ACTIVE_DAYS || '365' }}
+        run: |
+          if [ "${{ github.event.inputs.send_test_email }}" = "true" ]; then
+            python monitor.py --test-email
+          else
+            python monitor.py
+          fi
+
+      - name: Commit updated state.json if changed
+        if: github.event.inputs.send_test_email != 'true'
+        run: |
+          if ! git diff --quiet state.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state.json
+            git commit -m "chore: update OpenReview seen state"
+            git push
+          else
+            echo "No state changes to commit."
+          fi
